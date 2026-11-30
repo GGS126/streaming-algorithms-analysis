@@ -1,0 +1,5 @@
+bits,hashes,inserted_distinct_pairs,positive_queries,negative_queries,false_positive_count,false_positive_rate,false_negative_count,memory_bytes,update_seconds,query_seconds,updates_per_second
+1000000,3,200000,5000,5000,423,0.0846,0,125057,0.40811,0.05453,490061
+2000000,3,200000,5000,5000,78,0.0156,0,250057,0.40476,0.05668,494122
+2000000,5,200000,5000,5000,60,0.012,0,250057,0.4921,0.06435,406421
+4000000,5,200000,5000,5000,2,0.0004,0,500057,0.50439,0.05669,396519
