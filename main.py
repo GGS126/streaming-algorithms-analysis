@@ -24,24 +24,43 @@ SEED = 42
 
 
 def hashes(key, count, width):
+    """하나의 항목으로 여러 해시 위치를 구합니다."""
+    # 같은 항목을 넣으면 항상 같은 위치가 나오도록 해시값을 계산합니다.
     digest = hashlib.blake2b(str(key).encode('utf-8'), digest_size=16).digest()
     first = int.from_bytes(digest[:8], 'little')
     second = int.from_bytes(digest[8:], 'little') | 1
-    return [(first + i * second) % width for i in range(count)]
+
+    # 해시값 두 개를 조합해 count개 위치를 만듭니다.
+    positions = []
+    for i in range(count):
+        pos = (first + i * second) % width
+        positions.append(pos)
+    return positions
 
 
 class BloomFilter:
     def __init__(self, bits, hash_count):
         self.bits = bits
         self.k = hash_count
+        # 1바이트에는 8비트가 들어가므로 필요한 바이트 수만 준비합니다.
         self.buffer = bytearray((bits + 7) // 8)
 
     def add(self, key):
+        # 항목에 해당하는 비트들을 1로 표시합니다.
         for pos in hashes(key, self.k, self.bits):
-            self.buffer[pos // 8] |= 1 << (pos % 8)
+            byte_index = pos // 8
+            bit_index = pos % 8
+            self.buffer[byte_index] |= 1 << bit_index
 
     def contains(self, key):
-        return all(self.buffer[pos // 8] & (1 << (pos % 8)) for pos in hashes(key, self.k, self.bits))
+        # 모든 비트가 1이면 '있을 가능성 있음'으로 판단합니다.
+        # 실제로 없는데 있다고 나오는 오탐(False Positive)은 발생할 수 있습니다.
+        for pos in hashes(key, self.k, self.bits):
+            byte_index = pos // 8
+            bit_index = pos % 8
+            if not (self.buffer[byte_index] & (1 << bit_index)):
+                return False
+        return True
 
     @property
     def bytes_used(self):
@@ -52,14 +71,21 @@ class CountMinSketch:
     def __init__(self, width, depth):
         self.width = width
         self.depth = depth
+        # 메모리를 아끼기 위해 숫자 배열 한 개에 width × depth칸을 만듭니다.
         self.table = array('I', [0]) * (width * depth)
 
     def add(self, key):
+        # 각 행에서 영화 번호에 해당하는 위치의 횟수를 1씩 늘립니다.
         for row, col in enumerate(hashes(key, self.depth, self.width)):
-            self.table[row * self.width + col] += 1
+            index = row * self.width + col
+            self.table[index] += 1
 
     def estimate(self, key):
-        return min(self.table[row * self.width + col] for row, col in enumerate(hashes(key, self.depth, self.width)))
+        # 해시 충돌로 횟수가 커질 수 있어 여러 행 중 최솟값을 사용합니다.
+        values = []
+        for row, col in enumerate(hashes(key, self.depth, self.width)):
+            values.append(self.table[row * self.width + col])
+        return min(values)
 
     @property
     def bytes_used(self):
@@ -112,15 +138,18 @@ def events(path):
 
 
 def baseline_size(mapping):
-    # Approximate Python dict bytes including keys and values.
-    return sys.getsizeof(mapping) + sum(sys.getsizeof(k) + sys.getsizeof(v) for k, v in mapping.items())
+    # 정확한 빈도 집계용 dictionary의 대략적인 크기입니다.
+    # 실제 프로그램 전체 메모리 사용량과는 다릅니다.
+    return sys.getsizeof(mapping) + sum(
+        sys.getsizeof(k) + sys.getsizeof(v) for k, v in mapping.items()
+    )
 
 
 def run(source, demo=False):
     global RESULTS
     RESULTS = ROOT / ('results_demo' if demo else 'results')
     RESULTS.mkdir(exist_ok=True)
-    # Different sizes: same inserted keys and same queries per experiment.
+    # 파라미터를 비교할 때는 네 설정 모두 같은 입력과 같은 조회 항목을 사용합니다.
     bloom_configs = [(1000000, 3), (2000000, 3), (2000000, 5), (4000000, 5)]
     cms_configs = [(128, 3), (512, 3), (512, 5), (2048, 5)]
     bloom = [BloomFilter(*c) for c in bloom_configs]
@@ -128,13 +157,13 @@ def run(source, demo=False):
     bloom_times = [0.0] * len(bloom)
     cms_times = [0.0] * len(cms)
     counts = defaultdict(int)
-    inserted = set()  # Ground Truth (for checking only, never used by Bloom itself)
+    inserted = set()  # 정답 확인용 set이며 Bloom Filter의 내부 저장에는 사용하지 않습니다.
     max_insert = 20000 if demo else 200000
     processed = 0
     started = time.perf_counter()
     for user, movie in events(source):
         processed += 1
-        counts[movie] += 1  # exact baseline separate from the approximate CMS
+        counts[movie] += 1  # Count-Min Sketch의 정확도를 비교하기 위한 실제 횟수입니다.
         for j, model in enumerate(cms):
             t = time.perf_counter()
             model.add(movie)
@@ -154,7 +183,7 @@ def run(source, demo=False):
 
     rng = random.Random(SEED)
     positive = rng.sample(sorted(inserted), min(5000, len(inserted)))
-    # Negative candidates are checked against the exact baseline so true absent cases only.
+    # 없는 기록 5,000개는 정답용 set으로 확인한 뒤 뽑습니다.
     negative = []
     seen = set()
     max_user = 1500 if demo else 6040
@@ -188,6 +217,7 @@ def run(source, demo=False):
         t = time.perf_counter()
         estimated = [model.estimate(movie) for movie in exact_keys]
         query_s = time.perf_counter() - t
+        # CMS는 충돌이 생기면 실제 횟수보다 크게 추정할 수 있습니다.
         errors = [est - counts[movie] for movie, est in zip(exact_keys, estimated)]
         cms_rows.append({
             'width': width, 'depth': depth, 'unique_movies': len(exact_keys),
@@ -214,6 +244,7 @@ def run(source, demo=False):
         'timing_measurement': 'sum of per-update perf_counter timings; includes timing-call overhead',
         'random_seed': SEED,
     }
+    # 보고서에서 사용한 실험 결과를 CSV 파일로 저장합니다.
     for filename, rows in [('bloom_results.csv', bf_rows), ('cms_results.csv', cms_rows)]:
         with (RESULTS / filename).open('w', newline='', encoding='utf-8-sig') as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0]))
