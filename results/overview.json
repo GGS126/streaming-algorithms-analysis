@@ -1,0 +1,15 @@
+{
+  "dataset": "MovieLens 1M, GroupLens official",
+  "source_url": "https://files.grouplens.org/datasets/movielens/ml-1m.zip",
+  "processed_records": 1000209,
+  "unique_movies": 3706,
+  "bloom_inserted_event_count": 200000,
+  "distinct_inserted_pairs": 200000,
+  "truth_set_approx_bytes": 18163411,
+  "truth_dictionary_approx_bytes": 355088,
+  "whole_run_seconds": 25.436,
+  "python_version": "3.12.10",
+  "memory_measurement": "sys.getsizeof(container) for approximate storage, not peak process RSS",
+  "timing_measurement": "sum of per-update perf_counter timings; includes timing-call overhead",
+  "random_seed": 42
+}
